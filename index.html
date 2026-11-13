@@ -252,7 +252,7 @@ function vKeuken(){
   if(!K.producten.length)h+='<p class="empty">Er staan nog geen producten klaar.</p>';
   for(const p of K.producten){h+=`<div class="row"><div class="name">${esc(p.naam)}<small>per doos${p.omschrijving?' · '+esc(p.omschrijving):''}</small></div>
     <div class="stepper"><button data-kstep="-1" data-pid="${p.id}" aria-label="Minder">−</button><input class="cnt" inputmode="numeric" id="ko-${p.id}" data-korder="${p.id}" value="${num(d[p.id])||''}" placeholder="0" aria-label="Dozen ${esc(p.naam)}"><button data-kstep="1" data-pid="${p.id}" aria-label="Meer">+</button></div></div>`}
-  h+=`</div><label class="f">Opmerking<input type="text" id="ko-note" data-knote value="${esc(d.__note)}" placeholder="bijv. graag vóór donderdag"></label>
+  h+=`</div><label class="f">Opmerking<input type="text" id="ko-note" data-knote value="${esc(d.__note)}"></label>
   <div class="actions"><button class="btn" data-act="kSave">Bestelling opslaan</button>${b?.updatedAt?`<span class="pill">laatst ${new Date(b.updatedAt).toLocaleString('nl-NL',{weekday:'short',hour:'2-digit',minute:'2-digit'})}</span>`:''}</div></div>`;
   const wa=K.whatsapp||{};const regels=Object.entries(b?.regels||{}).filter(([,n])=>num(n)>0);
   if(wa.nummer&&regels.length){
@@ -301,7 +301,7 @@ function vBestellen(){
   <div class="card"><div class="flow"><h3 style="margin:0;flex:1">${esc(k.naam)}</h3><span class="pill">${esc(bvName(k.bvId))}</span>${saved?'<span class="pill ok">Besteld</span>':'<span class="pill warn">Nog niet besteld</span>'}${afPill(k.id)}</div><div>`;
   for(const p of S.producten){h+=`<div class="row"><div class="name">${esc(p.naam)}<small>per doos${p.omschrijving?' · '+esc(p.omschrijving):''}</small></div>
     <div class="stepper"><button data-step="-1" data-pid="${p.id}" aria-label="Minder">−</button><input class="cnt" inputmode="numeric" id="o-${p.id}" data-order="${p.id}" value="${num(d[p.id])||''}" placeholder="0" aria-label="Dozen ${esc(p.naam)}"><button data-step="1" data-pid="${p.id}" aria-label="Meer">+</button></div></div>`}
-  h+=`</div><label class="f">Opmerking<input type="text" id="o-note" data-ordernote value="${esc(d.__note??saved?.opmerking??'')}" placeholder="bijv. graag vóór donderdag"></label>
+  h+=`</div><label class="f">Opmerking<input type="text" id="o-note" data-ordernote value="${esc(d.__note??saved?.opmerking??'')}"></label>
   <div class="actions"><button class="btn" data-act="saveOrder">Bestelling opslaan</button>${saved?.updatedAt?`<span class="pill">laatst ${new Date(saved.updatedAt).toLocaleString('nl-NL',{weekday:'short',hour:'2-digit',minute:'2-digit'})}</span>`:''}</div></div>`;
   const prods=productsInWeek(week);
   h+=`<h2>Totaal deze week</h2>`;
