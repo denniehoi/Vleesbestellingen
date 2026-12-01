@@ -179,8 +179,13 @@ function besteld(w,kid,pid){const o=S.orders.find(o=>o.week===w&&o.keukenId===ki
 function geleverd(w,kid,pid){const v=S.weken[w]?.geleverd?.[kid]?.[pid];return v==null?besteld(w,kid,pid):num(v)}
 function totBesteld(w,pid){return ordersOf(w).reduce((s,o)=>s+num(o.regels?.[pid]),0)}
 // Prijs per doos (of per kg) waartegen een week wordt doorbelast: vastgelegd bij het opslaan van de verdeling,
-// anders de actuele kostprijs van het product (= prijs van de laatste inkoopfactuur).
-function prijs(w,pid){const wk=S.weken[w];const v=wk?.prijzen?.[pid]??wk?.items?.[pid]?.prijs;return v==null?num(S.producten.find(p=>p.id===pid)?.prijs):num(v)}
+// anders de kostprijs die in die week gold (= laatste inkoopfactuur van vóór het eind van die week).
+function prijs(w,pid){const wk=S.weken[w];const v=wk?.prijzen?.[pid]??wk?.items?.[pid]?.prijs;return v==null?prijsOp(w,pid):num(v)}
+function prijsOp(w,pid){
+  const eind=new Date(weekMonday(w));eind.setUTCDate(eind.getUTCDate()+6);const tot=eind.toISOString().slice(0,10);
+  const f=S.inkopen.filter(f=>num(f.regels?.[pid]?.prijs)>0).sort((a,b)=>String(a.datum).localeCompare(String(b.datum)));
+  const voor=f.filter(x=>String(x.datum)<=tot);const g=voor.length?voor[voor.length-1]:f[0]; // geen eerdere factuur: de oudste die er is
+  return g?num(g.regels[pid].prijs):num(S.producten.find(p=>p.id===pid)?.prijs)}
 function productsInWeek(w){const g=S.weken[w]?.geleverd||{};return S.producten.filter(p=>totBesteld(w,p.id)>0||Object.values(g).some(x=>num(x?.[p.id])>0))}
 const isKg=pid=>!!S.producten.find(p=>p.id===pid)?.perKg;
 const kgFmt=n=>(Math.round(n*100)/100).toLocaleString('nl-NL')+' kg';
@@ -200,7 +205,8 @@ function voorraad(){
   return v}
 function perBV(w){ // {bvId:{bedrag, kgOpen, regels:[{kid,pid,dozen,kg,prijs,bedrag}]}}
   const out={};
-  for(const k of S.keukens){for(const p of S.producten){const d=geleverd(w,k.id,p.id);if(!d)continue;
+  for(const k of S.keukens){for(const p of S.producten){const d=geleverd(w,k.id,p.id);
+    if(!d&&!(p.perKg&&num(kgGeleverd(w,k.id,p.id))>0))continue; // ook kilo's tellen die zonder bestelling zijn ingevuld
     const o=out[k.bvId]||(out[k.bvId]={bedrag:0,btw:0,regels:[],kgOpen:false});const pr=prijs(w,p.id);
     const kg=p.perKg?kgGeleverd(w,k.id,p.id):null;if(p.perKg&&kg==null)o.kgOpen=true;
     const b=r2(p.perKg?(kg||0)*pr:d*pr);o.bedrag=r2(o.bedrag+b);o.btw=r2(o.btw+b*btwPct(p.id)/100);o.regels.push({kid:k.id,pid:p.id,dozen:d,kg,prijs:pr,bedrag:b})}}
@@ -363,7 +369,7 @@ function vVerdelen(){
       return`<div class="row" style="flex-wrap:wrap"><div class="name">${esc(p.naam)}<small>besteld ${b} · ${eur.format(prijs(week,p.id))}/${p.perKg?'kg':'doos'}</small></div><div class="stepper"><button data-lstep="-1" data-kid="${k.id}" data-pid="${p.id}" aria-label="Minder">−</button><input class="cnt" inputmode="numeric" id="l-${k.id}-${p.id}" data-lev="${k.id}|${p.id}" value="${v}"><button data-lstep="1" data-kid="${k.id}" data-pid="${p.id}" aria-label="Meer">+</button></div>
       ${p.perKg?`<label class="f" style="flex-direction:row;align-items:center;gap:6px"><input class="num" inputmode="decimal" id="lk-${k.id}-${p.id}" data-levkg="${k.id}|${p.id}" value="${esc(String(kgv).replace('.',','))}" placeholder="kg" aria-label="Kilo ${esc(p.naam)} ${esc(k.naam)}">kg</label>`:''}</div>`};
   for(const k of S.keukens){
-    const actief=S.producten.filter(p=>besteld(week,k.id,p.id)>0||levNu(k.id,p.id)>0),rest=S.producten.filter(p=>!actief.includes(p));
+    const actief=S.producten.filter(p=>besteld(week,k.id,p.id)>0||levNu(k.id,p.id)>0||num(kgGeleverd(week,k.id,p.id))>0),rest=S.producten.filter(p=>!actief.includes(p));
     h+=`<div class="card" style="margin-bottom:12px"><div class="flow"><h3 style="margin:0;flex:1">${esc(k.naam)}</h3><span class="pill">${esc(bvName(k.bvId))}</span>${afPill(k.id)}</div><div>`;
     h+=actief.map(p=>rij(k,p)).join('')||'<p class="sub" style="margin:0">Niets besteld.</p>';
     if(rest.length)h+=`<details${draft.levOpen?.[k.id]?' open':''} data-levopen="${k.id}"><summary style="cursor:pointer;color:var(--accent);font-weight:600;padding-block:8px">+ Ander product</summary>${rest.map(p=>rij(k,p)).join('')}</details>`;
@@ -394,18 +400,25 @@ function vAfrekening(){
       ${self?'':`<div class="actions"><button class="btn small ghost" data-inv="${b.id}">${done?'Markeer als open':'Markeer als gefactureerd'}</button></div>`}</div>`}
     h+='</div>'}
   // Open weken per BV; filter op maand voor wie maandelijks factureert
-  const openWeken=Object.entries(S.weken).filter(([w,wd])=>wd.geleverd&&Object.entries(perBV(w)).some(([bv,a])=>bv!==(wd.inkoopBv||hoofdBv())&&!wd.gefactureerd?.[bv]&&a.bedrag));
-  const maanden=[...new Set(openWeken.map(([w])=>weekMaand(w)))].sort();
+  // Alle weken t/m vandaag met iets dat nog niet gefactureerd is. Opgeslagen verdeling telt; anders de bestelling.
+  const vandaag=isoWeek(new Date());
+  const alleWeken=[...new Set([...Object.keys(S.weken),...S.orders.map(o=>o.week)])].filter(w=>w&&w<=vandaag).sort();
+  const openWeken=alleWeken.filter(w=>{const wd=S.weken[w]||{};const c=wd.inkoopBv||hoofdBv();return Object.entries(perBV(w)).some(([bv,a])=>bv!==c&&!wd.gefactureerd?.[bv]&&a.regels.length)});
+  const maanden=[...new Set(openWeken.map(weekMaand))].sort();
   if(draft.periode!=='alles'&&!maanden.includes(draft.periode))draft.periode='alles';
   const open={};
-  for(const [w,wd] of openWeken){if(draft.periode!=='alles'&&weekMaand(w)!==draft.periode)continue;const per=perBV(w);const c=wd.inkoopBv||hoofdBv();
-    for(const [bv,a] of Object.entries(per)){if(bv===c||wd.gefactureerd?.[bv]||!a.bedrag)continue;const key=bv+'|'+c;(open[key]||(open[key]={van:bv,naar:c,bedrag:0,btw:0,weken:[]}));open[key].bedrag=r2(open[key].bedrag+a.bedrag);open[key].btw=r2(open[key].btw+a.btw);open[key].weken.push(w)}}
+  for(const w of openWeken){if(draft.periode!=='alles'&&weekMaand(w)!==draft.periode)continue;const wd=S.weken[w]||{};const per=perBV(w);const c=wd.inkoopBv||hoofdBv();
+    for(const [bv,a] of Object.entries(per)){if(bv===c||wd.gefactureerd?.[bv]||!a.regels.length)continue;const key=bv+'|'+c;const o=open[key]||(open[key]={van:bv,naar:c,bedrag:0,btw:0,weken:[],kgOpen:[],zonderPrijs:new Set(),voorlopig:[]});
+      o.bedrag=r2(o.bedrag+a.bedrag);o.btw=r2(o.btw+a.btw);o.weken.push(w);if(a.kgOpen)o.kgOpen.push(w);if(!wd.geleverd)o.voorlopig.push(w);
+      for(const r of a.regels)if(!r.prijs)o.zonderPrijs.add(S.producten.find(p=>p.id===r.pid)?.naam||r.pid)}}
   const list=Object.values(open);
-  h+=`<h2>Nog te factureren</h2><p class="sub">Per zaak één factuur van de Bowling, voor een week, een maand of alles wat nog openstaat. Alleen weken met een opgeslagen verdeling tellen mee.</p>`;
-  if(maanden.length)h+=`<div class="chips" style="margin-bottom:12px"><button class="chip" data-periode="alles" aria-pressed="${draft.periode==='alles'}">Alles open</button>${maanden.map(m=>`<button class="chip" data-periode="${m}" aria-pressed="${draft.periode===m}">${esc(maandNaam(m))}</button>`).join('')}</div>`;
+  h+=`<h2>Nog te factureren</h2><p class="sub">Per zaak één factuur van de Bowling: alles t/m vandaag, of per maand. Weken waarvan de verdeling niet is opgeslagen, tellen mee op basis van de bestellingen en de ingevulde kilo's.</p>`;
+  if(maanden.length)h+=`<div class="chips" style="margin-bottom:12px"><button class="chip" data-periode="alles" aria-pressed="${draft.periode==='alles'}">Alles t/m vandaag</button>${maanden.map(m=>`<button class="chip" data-periode="${m}" aria-pressed="${draft.periode===m}">${esc(maandNaam(m))}</button>`).join('')}</div>`;
   if(!list.length)h+='<p class="empty">Alles is gefactureerd.</p>';
   else{h+='<div class="stack">'+list.map(o=>{const key=o.van+'|'+o.naar;const wk=o.weken.sort();
     return`<div class="card"><div class="flow"><b>${esc(bvName(o.naar))}</b><span class="arrow">factureert aan</span><b>${esc(bvName(o.van))}</b></div><div class="big money">${eur.format(o.bedrag)}<span style="font-size:14px;color:var(--muted);font-family:var(--body);font-weight:400"> excl. btw</span></div><div style="color:var(--muted);font-size:13px">${wk.length===1?'week':'weken'} ${wk.map(weekNo).join(', ')} · ${eur.format(r2(o.bedrag+o.btw))} incl. btw</div>
+    ${o.kgOpen.length?`<div class="note">Kilo's nog niet ingevuld in week ${o.kgOpen.map(weekNo).join(', ')}. Die producten tellen nu als € 0. Vul ze in bij Verdelen.</div>`:''}
+    ${o.zonderPrijs.size?`<div class="note">Nog geen kostprijs voor: ${esc([...o.zonderPrijs].join(', '))}. Die tellen nu als € 0. Voer eerst de inkoopfactuur in.</div>`:''}
     <div class="actions"><button class="btn small" data-text="${key}">Factuurregels tonen</button><button class="btn small ghost" data-invall="${key}" data-weken="${wk.join(',')}">Markeer als gefactureerd</button></div>${draft.invoiceFor===key?`<textarea id="inv-txt" readonly>${esc(invoiceText(o))}</textarea><div class="actions"><button class="btn small" data-act="copy">Kopiëren</button></div>`:''}</div>`}).join('')+'</div>'}
   return h}
 // Een week hoort bij de maand van zijn donderdag (zelfde regel als ISO-weeknummers)
@@ -418,7 +431,7 @@ function invoiceText(o){
   for(const w of o.weken.sort()){const a=perBV(w)[o.van];lines.push(`Week ${weekNo(w)} (${weekRange(w)})`);
     const agg={};for(const r of a.regels){const k=r.pid+'|'+r.prijs;const g=agg[k]||(agg[k]={pid:r.pid,prijs:r.prijs,dozen:0,kg:0,bedrag:0});g.dozen+=r.dozen;g.kg+=r.kg||0;g.bedrag=r2(g.bedrag+r.bedrag)}
     for(const r of Object.values(agg)){const n=S.producten.find(p=>p.id===r.pid)?.naam;const t=btwPct(r.pid);perTarief[t]=r2((perTarief[t]||0)+r.bedrag);
-      lines.push((isKg(r.pid)?`  ${r.dozen} doos ${n}, ${kgFmt(r.kg)} à ${eur.format(r.prijs)}/kg = ${eur.format(r.bedrag)}`:`  ${r.dozen} doos ${n} à ${eur.format(r.prijs)} = ${eur.format(r.bedrag)}`)+` (${t}% btw)`)}
+      lines.push((isKg(r.pid)?`  ${r.dozen?r.dozen+' doos ':''}${n}, ${kgFmt(r.kg)} à ${eur.format(r.prijs)}/kg = ${eur.format(r.bedrag)}`:`  ${r.dozen} doos ${n} à ${eur.format(r.prijs)} = ${eur.format(r.bedrag)}`)+` (${t}% btw)`)}
     lines.push('')}
   lines.push(`Subtotaal excl. btw: ${eur.format(o.bedrag)}`);let btw=0;
   for(const t of Object.keys(perTarief).map(Number).sort((a,b)=>a-b)){const b=r2(perTarief[t]*t/100);btw=r2(btw+b);lines.push(`Btw ${t}% over ${eur.format(perTarief[t])}: ${eur.format(b)}`)}
@@ -481,7 +494,9 @@ document.addEventListener('click',async e=>{
   if(t.dataset.text){draft.invoiceFor=draft.invoiceFor===t.dataset.text?null:t.dataset.text;render();return}
   if(t.dataset.periode){draft.periode=t.dataset.periode;draft.invoiceFor=null;render();return}
   if(t.dataset.invall){const[van]=t.dataset.invall.split('|');const weken=(t.dataset.weken||'').split(',').filter(Boolean);
-    return guard(async()=>{await loadAll();for(const w of weken){const wd=S.weken[w];if(!wd||wd.gefactureerd?.[van])continue;await put('weken',w,{...wd,gefactureerd:{...(wd.gefactureerd||{}),[van]:true}})}draft.invoiceFor=null},'Gemarkeerd als gefactureerd')}
+    return guard(async()=>{await loadAll();for(const w of weken){const wd=S.weken[w]||{week:w};if(wd.gefactureerd?.[van])continue;
+      const prijzen={...(wd.prijzen||{})};for(const p of productsInWeek(w))if(prijzen[p.id]==null&&prijs(w,p.id)>0)prijzen[p.id]=prijs(w,p.id); // gefactureerde prijzen vastzetten (€ 0 niet, die komt later nog)
+      await put('weken',w,{...wd,week:w,inkoopBv:wd.inkoopBv||hoofdBv(),prijzen,gefactureerd:{...(wd.gefactureerd||{}),[van]:true}})}draft.invoiceFor=null},'Gemarkeerd als gefactureerd')}
   if(act==='askDel'){confirmDel=t.dataset.del;render();return}
   if(act==='doDel'){const[c,id]=t.dataset.del.split('/');confirmDel=null;return guard(()=>del(c,id),'Verwijderd')}
   if(act==='saveOrder'){const k=keukenSel,d=draft.order[k]||{};const regels={};for(const p of S.producten){const v=num(d[p.id]);if(v>0)regels[p.id]=v}
@@ -510,7 +525,7 @@ document.addEventListener('click',async e=>{
       await loadAll(); // haal kilo's op die keukens net zelf hebben ingevuld
       const kg=JSON.parse(JSON.stringify(S.weken[week]?.kg||{}));
       for(const[kid,ps]of Object.entries(mine))for(const[pid,v]of Object.entries(ps)){const m=kg[kid]||(kg[kid]={});if(String(v).trim()==='')delete m[pid];else m[pid]=num(v)}
-      const prijzen={...(S.weken[week]?.prijzen||{})};for(const p of S.producten)if(prijzen[p.id]==null&&Object.values(g).some(x=>num(x[p.id])>0))prijzen[p.id]=prijs(week,p.id); // prijzen vastzetten
+      const prijzen={...(S.weken[week]?.prijzen||{})};for(const p of S.producten)if(prijzen[p.id]==null&&prijs(week,p.id)>0&&Object.values(g).some(x=>num(x[p.id])>0))prijzen[p.id]=prijs(week,p.id); // prijzen vastzetten (€ 0 niet)
       await saveWeek({geleverd:g,kg,prijzen,inkoopBv:crediteur(week)});draft.lev={};draft.levKg={}},'Verdeling opgeslagen')}
   if(act==='copy'){const ta=$('#inv-txt');try{await navigator.clipboard.writeText(ta.value);toast('Gekopieerd')}catch(_){ta.focus();ta.select();toast('Tekst geselecteerd, kopieer hem nu')}return}
   if(act==='addBv'){const n=$('#bv-new').value.trim();if(!n)return toast('Vul een naam in');return guard(()=>put('bvs',newId(),{naam:n,volgorde:Date.now()}),'BV toegevoegd')}
