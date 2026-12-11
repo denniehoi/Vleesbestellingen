@@ -1,0 +1,23 @@
+# Netlify zet de vleesbestelling-app online bij elke wijziging op main.
+# Het is een gewone website (index.html + config.js): er hoeft niets gebouwd te worden.
+# De gegevens staan in Supabase (project Vleesbestelling, zie config.js); de hosting
+# verhuizen raakt die gegevens niet.
+[build]
+  publish = "."
+  command = ""
+
+# Altijd de nieuwste versie van de app laden.
+[[headers]]
+  for = "/"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/config.js"
+  [headers.values]
+    Cache-Control = "no-cache"
